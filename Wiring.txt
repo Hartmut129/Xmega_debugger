@@ -1,0 +1,90 @@
+WIRING - xMega_Programmer
+NUCLEO-F446RE  ->  AVR XMEGA (DUT) via PDI
+======================================================================
+
+1. REQUIRED CONNECTIONS
+-----------------------
+
+  Nucleo pin            STM32   function         DUT (XMEGA)
+  -------------------   -----   --------------   ---------------------
+  D7   (CN9 pin 8)      PA8     USART1_CK        RESET / PDI_CLK
+  D8   (CN5 pin 1)      PA9     USART1_TX  --[330R]--+
+  D2   (CN9 pin 3)      PA10    USART1_RX  ----------+--  PDI_DATA
+  GND  (CN5 pin 7 or                         GND
+        CN6 pin 6/7)
+
+  The 330 ohm resistor connects D8 to D2, the DUT's PDI_DATA pin is
+  connected directly to D2. RX then reads the real level of PDI_DATA,
+  and the resistor limits the current if TX and the DUT drive against
+  each other (same as Atmel AVR1612 / LUFA XPROG). No other components
+  needed: the RX pull up is internal.
+
+  The pin numbers of RESET and PDI_DATA depend on the XMEGA type and
+  package, see the "Pinout" chapter of its data sheet.
+
+      Nucleo                                     XMEGA
+                                              +-----------+
+      D7  PA8  -------------------------------| RESET     |
+                                              | /PDI_CLK  |
+                                              |           |
+      D8  PA9  ---[ 330R ]---+                |           |
+                             |                |           |
+      D2  PA10 --------------+----------------| PDI_DATA  |
+                                              |           |
+      GND      -------------------------------| GND       |
+                                              +-----------+
+
+
+2. DUT SUPPLY
+-------------
+
+  The STM32 drives 3.3 V levels: the DUT has to run at 3.3 V.
+
+  a) DUT has its own 3.3 V supply
+     connect GND only, do not connect the Nucleo 3V3
+
+  b) DUT powered from the Nucleo
+     +3V3 (CN6 pin 4)  ->  DUT VCC (all VCC / AVCC pins)
+     keep the current low (small boards only)
+
+  c) DUT supply switched by the programmer (optional, see 3.)
+     D4 drives an external high side switch between the supply and the
+     DUT VCC
+
+
+3. OPTIONAL LINES (Arduino D3 ... D6)
+-------------------------------------
+
+  Nucleo pin            STM32   name         dir   DUT / adapter
+  -------------------   -----   ----------   ---   ---------------------
+  D3   (CN9 pin 4)      PB3     AUX1         i/o   free, e.g. a DUT pin for
+                                                   test mode (no SWO trace
+                                                   while used)
+  D4   (CN9 pin 5)      PB5     TARGET_PWR   out   enable input of the high
+                                                   side switch, 1 = DUT on
+  D5   (CN9 pin 6)      PB4     TARGET_VCC   in    DUT VCC through 1k: tells
+                                                   whether the DUT has power
+  D6   (CN9 pin 7)      PB10    AUX2         i/o   free
+
+  None of them is needed for programming. Commands: POWER, GPIO,
+  CONFIG VCCSENSE (USB_Commands.txt).
+
+
+4. ATMEL 6 PIN PDI HEADER
+-------------------------
+
+  If the DUT has the standard 6 pin PDI header (2 x 3, 2.54 mm):
+
+     PDI_DATA  1 o o 2  VCC
+           NC  3 o o 4  NC
+      PDI_CLK  5 o o 6  GND
+
+  header pin   Nucleo
+  ----------   ----------------------------------------------
+  1 PDI_DATA   D2 (D2 to D8 through 330R)
+  2 VCC        see 2. (not connected if the DUT has its own supply;
+               to D5 TARGET_VCC through 1k if the sense line is used)
+  3 NC         -
+  4 NC         -
+  5 PDI_CLK    D7
+  6 GND        GND

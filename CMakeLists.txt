@@ -13,12 +13,12 @@ include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/target.cmake)
 include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/gcc-arm-none-eabi.cmake)
 
 # Project definition
-project(Servo_CNC_3_Achsen_446)
+project(xMega_Programmer)
 
 # Enable CMake support for ASM and C/CPP languages
 enable_language(C CXX ASM)
 
-set(PROJECT_NAME Servo_CNC_3_Achsen_446)
+set(PROJECT_NAME xMega_Programmer)
 
 # Create an executable object type
 add_executable(${PROJECT_NAME})

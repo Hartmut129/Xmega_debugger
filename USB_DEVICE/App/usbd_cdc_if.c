@@ -66,6 +66,7 @@
 #define USB_DP_PORT  GPIOA
 #define USB_DP_PIN   GPIO_PIN_12
 #define USB_DP_CLK_ENABLE()  __HAL_RCC_GPIOA_CLK_ENABLE()
+#define USB_DISCONNECT_TIME_MS  50   // D+ low long enough for the host to see a disconnect
 /* USER CODE END PRIVATE_DEFINES */
 
 /**
@@ -341,7 +342,7 @@ void CDC_ForceDisconnect_FS(void)
   HAL_GPIO_Init(USB_DP_PORT, &GPIO_InitStruct);
   HAL_GPIO_WritePin(USB_DP_PORT, USB_DP_PIN, GPIO_PIN_RESET);
 
-  HAL_Delay(50);
+  HAL_Delay(USB_DISCONNECT_TIME_MS);
 }
 
 /* USER CODE END PRIVATE_FUNCTIONS_IMPLEMENTATION */

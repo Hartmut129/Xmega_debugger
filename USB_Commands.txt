@@ -1,255 +1,306 @@
-USB REMOTE CONTROL - COMMAND REFERENCE
-Servo CNC 3 Achsen / NUCLEO-F446RE signal generator
+USB COMMAND REFERENCE - xMega_Programmer
+AVR XMEGA PDI programmer on NUCLEO-F446RE
 ======================================================================
 
-1. CONNECTION
+Status: implemented (firmware 0.1). Tested on the Nucleo without a
+DUT; programming a real XMEGA is not verified yet.
+Firmware: Core/Src/programmer.c (commands), usb_parser.c (lines, HEX
+records), xmega_nvm.c (NVM controller), pdi.c (PDI link layer).
+
+
+1. HARDWARE
+-----------
+
+1.1 PDI connection (USART1 in synchronous mode, see Core/Inc/usart.h)
+
+  Nucleo    Arduino   STM32   function       DUT (XMEGA)
+  -------   -------   -----   ------------   ---------------------------
+  CN9       D7        PA8     USART1_CK      PDI_CLK  (RESET pin)
+  CN5       D8        PA9     USART1_TX  --[330R]--+
+  CN9       D2        PA10    USART1_RX  ----------+--  PDI_DATA
+            GND       GND                    GND
+
+  The 330R connects D8 to D2, the DUT's PDI_DATA pin is connected
+  directly to D2: RX reads the real line level, the resistor limits the
+  current if TX and the DUT drive against each other.
+  The STM32 drives 3.3 V: the DUT has to run at 3.3 V (no level
+  shifter).
+
+1.2 Additional DUT lines (Arduino connector D3 ... D6)
+
+  D2 and D7 are used by the PDI (see above), D3 ... D6 are left:
+
+  Arduino   STM32   name           dir   function
+  -------   -----   ------------   ---   -------------------------------
+  D3        PB3     AUX1           i/o   spare, GPIO command (PB3 is SWO:
+                                         no SWO trace while used)
+  D4        PB5     TARGET_PWR     out   1 = switch on DUT supply via an
+                                         external high side switch
+                                         (optional, POWER command)
+  D5        PB4     TARGET_VCC     in    1 = DUT supply present (through
+                                         a series resistor, optional)
+  D6        PB10    AUX2           i/o   spare, GPIO command
+
+  After reset: TARGET_PWR output low (DUT off), TARGET_VCC input with
+  pull down, AUX1 / AUX2 inputs with pull up. If the adapter has no
+  power switch the POWER command has no effect, and if it has no VCC
+  sense line CONNECT does not check it (see CONFIG).
+
+  While not connected PDI_CLK, PDI_DATA and RX are inputs without pull
+  resistors: the DUT's own pull up on RESET and pull down on PDI_DATA
+  keep it running.
+
+
+2. CONNECTION
 -------------
-USB virtual COM port (CDC), shows up as "STMicroelectronics Virtual COM Port".
-Baud rate, data bits, parity and stop bits do not matter (USB transfers).
+USB virtual COM port (CDC), shows up as "STMicroelectronics Virtual COM
+Port". Baud rate, data bits, parity and stop bits do not matter.
 Text is plain ASCII.
 
 
-2. LINE FORMAT
+3. LINE FORMAT
 --------------
-Request:   <command>:<value>;<command>:<value>; ... \n
+Request:   one command or one Intel HEX record per line, finished by "\n"
 
-  - every command:value pair is finished by ";"
-  - any number of pairs in one line
-  - the line is finished by "\n" (line feed); "\r" is ignored, so "\r\n" works too
-  - blanks and tabs around command and value are ignored
-  - commands are not case sensitive (FREQ = freq = Freq)
-  - empty pairs (";;") are ignored
-  - maximum line length: 256 characters without the line end
+  - "\r" is ignored, so "\r\n" works too
+  - a line starting with ":" is an Intel HEX record (section 6)
+  - any other line is a command:  <COMMAND> [<arg> ...]
+  - command and arguments are separated by one or more blanks
+  - commands and keywords are not case sensitive
+  - numbers are decimal, or hexadecimal with the prefix 0x (0x1F)
+  - empty lines are ignored and get no reply
+  - at most 528 characters per line
 
-Reply:     <command>:<result>;<command>:<result>; ... \n
+Reply:     exactly one line per request, finished by "\n"
 
-  - exactly one reply line per request line
-  - one entry per pair, in the same order as in the request
-  - the command is echoed as it was sent (same upper/lower case)
+  OK                          done, no data
+  OK:<data>                   done, with data (format given per command)
+  ERR:<reason>                failed, see section 8
 
-Query:     <command>:;   or   <command>:?;
-           an empty value or "?" reads the current setting
+  Numbers in replies are hexadecimal, upper case, without prefix.
 
-Set:       <command>:<value>;
-           the reply contains the value that is now in use
-
-Results that are not a value:
-
-  ERR       value rejected (out of range, wrong format, not possible for the
-            selected waveform or mode) - nothing was changed
-  UNKNOWN   command does not exist
-  SYNTAX    pair without ":" or text after the last ";"
-            (the reply then contains the text as it was received)
-  LINE:OVERFLOW;   the whole line was longer than 256 characters, nothing of it
-                   was executed
+Flow control: the host sends the next line only after it has received
+the reply to the previous one. The USB receive buffer has no overflow
+protection. Host timeout: 2 s for every reply (chip erase included).
 
 
-3. COMMANDS
------------
+4. GENERAL COMMANDS
+-------------------
 
-Command     Value (set)                      Reply / query result
-----------  -------------------------------  ---------------------------------
-ping        any text or empty                pong
-ver         - (query only, value ignored)    build date and time
-                                             e.g. Oct 26 2026 10:15:55
-wave        sine | square | triangle         sine | square | triangle
-out         on | off | 1 | 0                 on | off
-amp         0 ... 100   (integer)            amplitude in % of the usable swing,
-                                             e.g. 75 (100 % = 4 ... 96 % duty)
-freq        1.0 ... 100.0                    frequency in Hz with one decimal,
-                                             e.g. 50.0
-phases      list of phase numbers 1 ... 6,   active phases, e.g. 1,3,5
-            separated by ","                 "-" when no phase is active
-            "-" = no phase
-angles      1 ... 6 angles 0 ... 359         all six angles,
-            for Q1, Q2, ... separated by ","  e.g. 0,60,120,180,240,300
-clip        on | off | 1 | 0                 on | off
-cliptop     1 ... 6 limits -100 ... 100      upper clip limits of all six phases
-            for Q1, Q2, ... separated by ","  in % of the usable swing,
-                                             e.g. 80,60,80,80,80,80
-clipbot     1 ... 6 limits -100 ... 100      lower clip limits of all six phases
-            for Q1, Q2, ... separated by ","  e.g. -80,-40,-80,-80,-80,-80
-clipphases  list of phase numbers 1 ... 6,   clipped phases, e.g. 1,3
-            "-" = none                       "-" when no phase is clipped
-mode        - (query only)                   6-phase | 3-phase
-current     - (query only)                   RMS current of Q1 ... Q6 in A with
-                                             one decimal, "FLT" when the
-                                             BTS7960 reports a fault,
-                                             e.g. 1.2,0.0,1.1,0.0,1.3,0.0
-                                             (rough indication only: the
-                                             BTS7960 sense output has large
-                                             tolerances, updated every 100 ms)
+VER
+    firmware name and version
+    reply:  OK:xMega_Programmer:<version>          e.g. OK:xMega_Programmer:0.1
+
+STATUS
+    state of the programmer
+    reply:  OK:<state>:<pwr>:<vcc>:<clock>
+            state   IDLE       not connected
+                    CONNECTED  PDI active, NVM controller enabled
+                    WRITE      write session open (section 6)
+            pwr     TARGET_PWR output 0 / 1
+            vcc     TARGET_VCC input  0 / 1
+            clock   PDI clock in Hz (8 hex digits)
+            e.g. OK:CONNECTED:1:1:000F4240
+
+ABORT
+    ends a write session without writing the page buffer, resets the
+    HEX parser (base address, statistics), stays connected
+    reply:  OK
+
+CONFIG VCCSENSE <0|1>
+    1: CONNECT and POWER check TARGET_VCC (default 0: not checked)
+    reply:  OK
 
 
-4. VALUE FORMATS
+5. TARGET COMMANDS
+------------------
+
+5.1 Supply and spare lines
+
+POWER <ON|OFF>
+    switches TARGET_PWR (D4). ON waits 50 ms and, with VCCSENSE 1,
+    checks TARGET_VCC. OFF first disconnects a PDI session.
+    reply:  OK | ERR:NOPOWER
+
+GPIO <AUX1|AUX2> <0|1|IN>
+    0 / 1: output low / high, IN: input with pull up
+    reply:  OK
+GPIO <AUX1|AUX2> ?
+    reply:  OK:<0|1>                               level of the pin
+
+5.2 PDI session
+
+CONNECT [<clock_hz>]
+    enables the PDI (RESET / PDI_CLK and PDI_DATA sequence), sets the
+    PDI guard time, enables the NVM controller (NVM key) and reads the
+    device signature (MCU.DEVID0 ... 2). Default clock 1000000, at most
+    5625000 (f_PCLK2 / n, the nearest possible value). A CONNECT while
+    connected disconnects first.
+    reply:  OK:<sig0><sig1><sig2>                  e.g. OK:1E9746
+            ERR:NOTARGET | ERR:NOPOWER | ERR:ARG | ERR:PDI
+
+DISCONNECT
+    disables the PDI (RESET released), the DUT starts its application
+    reply:  OK
+
+CLOCK <clock_hz>
+    changes the PDI clock of an open session
+    reply:  OK:<clock_hz>                          clock actually set (8 hex digits)
+
+  While connected the firmware keeps PDI_CLK running (idle bits)
+  between commands: below about 10 kHz the XMEGA disables the PDI.
+
+5.3 Memory spaces
+
+  <space>    PDI base    HEX / command address 0 =
+  --------   ---------   ------------------------------------
+  FLASH      0x0800000   start of the application section; the boot
+                         section follows the application section
+  EEPROM     0x08C0000   EEPROM byte 0
+  USERSIG    0x08E0400   user signature row byte 0
+  PRODSIG    0x08E0200   production signature row byte 0 (read only)
+  FUSES      0x08F0020   fuse byte 0 (FUSEBYTE0)
+
+  All addresses in commands and HEX records are relative to the space,
+  the firmware adds the PDI base. Sizes are in bytes.
+
+5.4 Erase
+
+ERASE <CHIP|APP|BOOT <address>|EEPROM|USERSIG>
+    CHIP     chip erase: flash, EEPROM (unless EESAVE is programmed) and
+             lock bits
+    APP      application section
+    BOOT     boot section; <address> = start of the boot section in the
+             FLASH space (= application section size from the data
+             sheet, e.g. ATxmega128A4U: 0x20000)
+    EEPROM   whole EEPROM
+    USERSIG  user signature row
+    reply:  OK | ERR:STATE | ERR:ARG | ERR:TIMEOUT | ERR:PDI
+
+5.5 Read
+
+READ <space> <address> <length>
+    length 1 ... 256
+    reply:  OK:<hex bytes>                         2 digits per byte, no blanks
+            ERR:STATE | ERR:ARG | ERR:TIMEOUT | ERR:PDI
+
+  Verify: the host reads the written range back with READ and compares
+  it with the file (a CRC command is not implemented).
+
+5.6 Fuses and lock bits
+
+FUSE <n> <value>
+    writes fuse byte n (0, 1, 2, 4, 5; 3 does not exist)
+    reply:  OK | ERR:ARG | ERR:STATE | ERR:TIMEOUT
+FUSE <n> ?
+    reply:  OK:<value>                             2 hex digits
+
+LOCK ?
+    reads the lock bits; 0xFF = nothing locked
+    reply:  OK:<value> | ERR:STATE | ERR:TIMEOUT | ERR:PDI
+
+  The lock bits are never written, on purpose: they stay unlocked
+  (0xFF). LOCK <value> is answered with ERR:ARG. A chip erase would
+  reset them to 0xFF anyway.
+
+
+6. WRITING FLASH, EEPROM AND USER SIGNATURE
+-------------------------------------------
+
+WRITE <FLASH|EEPROM|USERSIG> <page_size>
+    opens a write session; the following lines are Intel HEX records
+    until the end of file record. page_size in bytes from the data
+    sheet of the device (e.g. ATxmega128A4U: FLASH 512, EEPROM 32,
+    USERSIG 512). page_size: power of two, at most 1024.
+    reply:  OK | ERR:STATE | ERR:ARG
+
+  The firmware collects the data in a page buffer and writes a page as
+  soon as a record starts beyond it; the end of file record writes the
+  last page and closes the session.
+
+    FLASH    every page is erased and written ("erase & write flash
+             page"); bytes of the page that are not in the file become
+             0xFF. Pages not in the file are left as they are: ERASE
+             CHIP or APP first for a clean device.
+    EEPROM   only the bytes in the file are erased and written ("erase &
+             write EEPROM page"), all other EEPROM bytes keep their value.
+    USERSIG  written without erase: send ERASE USERSIG first.
+
+  Records have to come in ascending address order without overlap
+  (the Python script sorts and merges, e.g. with the intelhex
+  package). A record that goes back into an already written page is
+  answered with ERR:ORDER.
+
+6.1 Intel HEX records
+
+  :LLAAAATT<data>CC     hex digits upper or lower case
+
+  type 00  data                       address = base + AAAA
+  type 01  end of file                closes the write session
+  type 02  extended segment address   base = value << 4
+  type 04  extended linear address    base = value << 16
+  type 03 / 05  start address         accepted and ignored
+
+  reply:  OK                                     record accepted
+          OK:END:<bytes>:<first>:<last>          end of file record:
+                                                 number of data bytes,
+                                                 lowest and highest
+                                                 address (8 hex digits)
+          ERR:SYNTAX | ERR:LENGTH | ERR:CHECKSUM | ERR:TYPE |
+          ERR:WRITE | ERR:OVERFLOW | ERR:ORDER | ERR:STATE
+
+  Any record length 1 ... 255 is accepted; 32 or 64 data bytes per
+  record are a good compromise between line overhead and the reply
+  round trip.
+
+  After an ERR reply the write session stays open, the host sends
+  ABORT (and usually ERASE again) before it starts over.
+
+
+7. TYPICAL SESSION (Python script)
+----------------------------------
+
+  host                                   programmer
+  ------------------------------------   ------------------------------
+  VER                                    OK:xMega_Programmer:0.1
+  POWER ON                               OK
+  CONNECT 1000000                        OK:1E9746
+  (script checks the signature against the device given by the user)
+  ERASE CHIP                             OK
+  WRITE FLASH 512                        OK
+  :020000040000FA                        OK
+  :20000000...                           OK
+  ...                                    ...
+  :00000001FF                            OK:END:00001F40:00000000:00001F3F
+  READ FLASH 0 256                       OK:0C9434000C944600...
+  ...                                    (script compares with the file)
+  WRITE EEPROM 32                        OK
+  :10000000...                           OK
+  :00000001FF                            OK:END:00000010:00000000:0000000F
+  FUSE 2 0xBF                            OK
+  DISCONNECT                             OK
+  POWER OFF                              OK
+
+  The host passes avr-gcc's .hex for FLASH and the .eep (Intel HEX)
+  for EEPROM unchanged, both start at address 0.
+
+
+8. ERROR REASONS
 ----------------
 
-Integer (amp):
-  digits, optional sign "+" or "-", no decimals
-  valid:    75   +75   0
-  invalid:  75.0   abc   (empty value = query)
-
-Frequency (freq):
-  integer or exactly one decimal, "." or "," as decimal mark
-  valid:    50   50.5   50,5   1.0   100
-  invalid:  50.25 (two decimals)   0.5 (below 1.0)   100.1 (above 100.0)   -5
-
-Phase list (phases, clipphases):
-  phase numbers 1 ... 6 separated by ","; blanks allowed; order and repetition do
-  not matter; "-" means "no phase"
-  valid:    1,3,5   1, 3, 5   5,1,3   2   -
-  invalid:  7   0   1,,3   1,3,   (empty value = query)
-
-Angle list (angles):
-  1 to 6 integers 0 ... 359 separated by ","; the first value belongs to Q1, the
-  second to Q2 and so on; phases without a value keep their angle
-  valid:    0,60,120,180,240,300   10   10,70
-  invalid:  360   -10   0,,120   0,60,120,180,240,300,0 (more than 6)
-
-Clip limit list (cliptop, clipbot):
-  1 to 6 integers -100 ... 100 separated by ","; signs "+" and "-" allowed; the
-  first value belongs to Q1, the second to Q2 and so on; phases without a value
-  keep their limit
-  valid:    80,60,80,80,80,80   50   50,-10   +30,+20
-  invalid:  101   -101   50.5   50,,60   7 values
-
-On / off (out, clip):
-  on | off | 1 | 0, not case sensitive (ON, Off ...)
-
-
-5. RULES AND ALLOWED COMBINATIONS
----------------------------------
-
-5.1 Parameters belong to the selected waveform
-  amp, freq, phases, angles, clip, cliptop, clipbot and clipphases always refer to
-  the waveform selected with "wave" (the screen shown on the display). Every
-  waveform keeps its own set of parameters.
-  -> to change the parameters of another waveform, send "wave" first:
-       wave:triangle;amp:80;freq:20;\n
-
-5.2 Pairs are executed one after another, from left to right
-  Each pair is executed and answered on its own. A rejected pair (ERR) does not
-  stop the following pairs, and pairs that were accepted before stay valid.
-  The order matters where one setting depends on another (wave, cliptop/clipbot,
-  angles, out).
-
-5.3 Clipping: only sine and triangle
-  With wave = square, clip, cliptop, clipbot and clipphases can not be set (ERR).
-  Queries still work: clip:; replies "off".
-
-5.4 Clip limits: every phase has its own limits, top must stay above bottom
-  cliptop and clipbot set the limits of each phase separately (list positions
-  Q1 ... Q6); clipphases selects which phases are clipped at all.
-  For every phase of the mode:
-      clipbot < cliptop       (-100 <= clipbot < cliptop <= 100)
-  A command is checked against the other limit that is currently set; if one
-  phase in the list breaks the rule, the whole command is rejected (ERR) and no
-  phase is changed. When both limits of a phase move past each other, the order
-  matters.
-  Example, Q1 limits +80 / -80, new limits -20 / -60:
-      cliptop:-20;clipbot:-60;     works   (-20 > -80, then -60 < -20)
-  Example, Q1 limits +20 / -20, new limits +80 / +40:
-      cliptop:80;clipbot:40;       works   (top first)
-      clipbot:40;cliptop:80;       clipbot:ERR (40 is not below 20), then
-                                   cliptop:80 -> Q1 limits +80 / -20
-  Example, different limits per phase (Q1 +50/-80, Q2 unchanged, Q3 +30/-20):
-      cliptop:50,80,30;clipbot:-80,-80,-20;
-  Example, the same limits for all six phases:
-      cliptop:60,60,60,60,60,60;clipbot:-60,-60,-60,-60,-60,-60;
-  The limits are a percentage of the usable swing (100 % = 96 % duty, -100 % =
-  4 % duty) and act after the amplitude: at amp:50 a cliptop of 60 has no effect.
-
-5.5 Phases depend on the mode
-  6-phase mode (default): Q1 ... Q6 can be used.
-  3-phase mode: only Q1 ... Q3, Q4 is the fixed 50 % reference, Q5 and Q6 are not
-  used; phases:5; or clipphases:4; then reply ERR.
-  The mode is fixed in the firmware (query with mode:;).
-
-5.6 Angles keep the order around the circle
-  Like on the device, every phase must lie between its two neighbours: going
-  from Q1 to Q6 (6-phase) or Q1 to Q3 (3-phase) the angles increase and wrap
-  around exactly once; two phases may not have the same angle.
-  This applies to all angles of the mode, also to phases that are switched off.
-  valid:    angles:0,60,120,180,240,300;
-            angles:340,30,90,150,210,270;    (Q1 at 340 = -20 degree)
-  invalid:  angles:0,130,120;                (Q2 would pass Q3)
-            angles:0,0,120;                  (same angle)
-  When single angles are sent, the others keep their values and are part of the
-  check:   angles:10;   -> only Q1 moves, Q1 must stay between Q6 and Q2.
-
-5.7 out - output and display
-  out:on;   switches the output stage on and shows the run screen (like SW1)
-  out:off;  switches it off and shows the setup screen
-  While the output is on, all parameters can still be changed by USB; the new
-  values take effect immediately (phase continuous for freq).
-  Changing wave while the output is on switches the running signal to the other
-  waveform with that waveform's parameters.
-  Recommended order: set the parameters first, switch the output on last:
-      wave:sine;amp:80;freq:50;phases:1,3,5;out:on;\n
-
-5.8 Read-only commands
-  mode and current can only be queried; a value (mode:3-phase;) replies ERR.
-  ver ignores its value.
-
-5.9 Local operation and remote control
-  A value set by USB is shown on the display at once. If someone is editing a
-  field on the device at that moment, the local edit is discarded and the menu
-  returns to the screen view, so local and remote values are never mixed.
-
-5.10 Timing
-  A reply is sent as soon as the line has been processed (about 1 ms for a short
-  line); the display is redrawn afterwards. Send the next line after the reply
-  of the previous one has arrived.
-
-
-6. SIGNAL GENERATION (for reference)
-------------------------------------
-  outputs            Q1 ... Q6 (BTS7960 half bridges), clusters M1 = Q1/Q2,
-                     M2 = Q3/Q4, M3 = Q5/Q6 share one enable signal each
-  PWM carrier        20 kHz, center aligned, all six channels on the same 180 MHz
-                     timer clock (TIM1 / TIM8), synchronous
-  PWM resolution     4500 steps per period (~12 bit), 11.1 ns per step
-  duty range         4 ... 96 % (2 us minimum pulse); the waveform is scaled into
-                     this range, so 100 % amplitude is not cut off
-  inactive phases    50 % duty; a cluster is disabled when none of its two
-                     outputs is active
-  frequency          1.0 ... 100.0 Hz, phase continuous changes
-  waveforms          sine and triangle from quarter wave tables with linear
-                     interpolation (no steps at low frequencies), square without
-                     table
-  phase angles       default 0, 60, 120, 180, 240, 300 degree (6-phase);
-                     start setting: phases 1,3,5 active (0 / 120 / 240 degree)
-  start values       wave sine, amp 100, freq 50.0, clip off, clip limits
-                     +80 / -80 for all phases, output off
-
-
-7. EXAMPLES
------------
-Request                                        Reply
----------------------------------------------  ---------------------------------
-ping:;                                         ping:pong;
-wave:;amp:;freq:;                              wave:sine;amp:100;freq:50.0;
-freq:25.5;amp:60;                              freq:25.5;amp:60;
- FREQ : 33,3 ; Amp : 70 ;                      FREQ:33.3;Amp:70;
-phases:1,3,5;angles:0,120,240,0,0,0;           phases:1,3,5;angles:ERR;
-                                               (6-phase: Q4 ... Q6 break the
-                                               order, see 5.6)
-angles:0,60,120,180,240,300;                   angles:0,60,120,180,240,300;
-wave:triangle;clip:on;cliptop:60;clipbot:-40;  wave:triangle;clip:on;cliptop:60,80,80,80,
-                                               80,80;clipbot:-40,-80,-80,-80,-80,-80;
-                                               (only Q1 given, Q2 ... Q6 keep their
-                                               limits)
-cliptop:50,80,30;clipbot:-80,-80,-20;          cliptop:50,80,30,80,80,80;clipbot:-80,
-                                               -80,-20,-80,-80,-80;
-clipbot:-80,-80,40;                            clipbot:ERR;  (Q3: 40 is not below 30)
-clipphases:1,3;                                clipphases:1,3;
-wave:square;clip:on;                           wave:square;clip:ERR;
-amp:101;freq:0.5;                              amp:ERR;freq:ERR;
-out:on;current:;                               out:on;current:1.2,0.0,1.1,0.0,
-                                               1.3,0.0;
-freq:20;                                       freq:20.0;
-out:off;                                       out:off;
-foo:1;bar;baz:2                                foo:UNKNOWN;bar:SYNTAX;baz:2:SYNTAX;
-mode:3-phase;                                  mode:ERR;
-
-(every request and every reply ends with "\n")
+  SYNTAX     line is no command and no valid HEX record
+  UNKNOWN    unknown command
+  ARG        missing, extra or out of range argument
+  STATE      command not allowed now (not connected, no write session,
+             write session open for a command other than a HEX record /
+             ABORT / STATUS / VER, HEX record without a write session)
+  NOPOWER    TARGET_VCC is 0 (only with CONFIG VCCSENSE 1)
+  NOTARGET   no answer from the PDI at CONNECT
+  PDI        PDI frame error (parity / stop bit) or no reply
+  TIMEOUT    NVM controller stays busy longer than expected
+  LENGTH     HEX record: LL does not fit the record or the record type
+  CHECKSUM   HEX record: sum of all bytes is not 0
+  TYPE       HEX record: unknown record type
+  ORDER      HEX record: address goes back into a written page
+  WRITE      HEX record: page write failed
+  OVERFLOW   line longer than 528 characters

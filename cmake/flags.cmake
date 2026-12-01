@@ -71,14 +71,10 @@ target_include_directories(${PROJECT_NAME} PUBLIC
     "${CMAKE_CURRENT_SOURCE_DIR}/Drivers/CMSIS/Device/ST/STM32F4xx/Include"
     "${CMAKE_CURRENT_SOURCE_DIR}/Drivers/CMSIS/Include"
     "${CMAKE_CURRENT_SOURCE_DIR}/Drivers"
-    "${CMAKE_CURRENT_SOURCE_DIR}/Drivers/ILI9341"
-    "${CMAKE_CURRENT_SOURCE_DIR}/Drivers/Display"
     "${CMAKE_CURRENT_SOURCE_DIR}/USB_DEVICE/App"
     "${CMAKE_CURRENT_SOURCE_DIR}/USB_DEVICE/Target"
     "${CMAKE_CURRENT_SOURCE_DIR}/Middlewares/ST/STM32_USB_Device_Library/Core/Inc"
     "${CMAKE_CURRENT_SOURCE_DIR}/Middlewares/ST/STM32_USB_Device_Library/Class/CDC/Inc"
-    "${CMAKE_CURRENT_SOURCE_DIR}/Hartmut/Documents/STM_Libraries/ILI9341-STM32-HAL-master/ILI9341"
-    "${CMAKE_CURRENT_SOURCE_DIR}/Hartmut/Documents/STM_Libraries/ILI9341-STM32-HAL-master/examples/boing"
 )
 
 target_compile_definitions(${PROJECT_NAME} PUBLIC 
@@ -127,7 +123,7 @@ target_link_options(${PROJECT_NAME} PUBLIC
         --specs=nano.specs
         -T${CMAKE_CURRENT_BINARY_DIR}/STM32F446RETX_FLASH.ld
         --specs=nosys.specs
-        -Wl,-Map=${CMAKE_CURRENT_BINARY_DIR}/Servo_CNC_3_Achsen_446.map
+        -Wl,-Map=${CMAKE_CURRENT_BINARY_DIR}/${PROJECT_NAME}.map
         -static
     >
 
@@ -136,7 +132,7 @@ target_link_options(${PROJECT_NAME} PUBLIC
         --specs=nano.specs
         -T${CMAKE_CURRENT_BINARY_DIR}/STM32F446RETX_FLASH.ld
         --specs=nosys.specs
-        -Wl,-Map=${CMAKE_CURRENT_BINARY_DIR}/Servo_CNC_3_Achsen_446.map
+        -Wl,-Map=${CMAKE_CURRENT_BINARY_DIR}/${PROJECT_NAME}.map
         -static
     >
 

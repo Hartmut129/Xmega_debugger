@@ -62,11 +62,42 @@
 
 
 
+  /// @brief
+  ///  tests if the USB Enumeration Event has happened
+  /// this creates the USB buffers so fifo.data will change from 0 to the tx buffer address
+  /// @return 1 enumerated, 0 not yet
   int usb_is_init(void);
+
+  /// @brief Update the write index for the next incoming packet
+  ///
+  /// @param Len
+  /// @return new position for write pointer
   uint8_t* usb_update_rx(uint32_t *Len);
+
+  /// @brief links the circular buffers to allocated memory for RX and TX Buffers
+  ///
+  /// @param UserTxBufferFS
+  /// @param UserRxBufferFS
   void usb_vcp_init (uint8_t* UserTxBufferFS, uint8_t* UserRxBufferFS);
+
+  /// @brief Adds new data to the TX Buffer
+  /// 		All data is added to the tx-buffer as is. there is no formatting
+  ///
+  /// @param buf Data to send
+  /// @param len	length of data in Byte
+  /// @return 0 success -1 Buffer full error
   int usb_vcp_send (uint8_t* buf, uint16_t len);
+
+  /// @brief reads len Bytes from receive buffer
+  ///
+  /// @param buf  Target address
+  /// @param len requested Number of Bytes to read
+  /// @return number of Bytes actually read (con be shorter if rx_buffer contained less data)
   int usb_vcp_recv (uint8_t* buf, uint16_t len);
+
+  /// @brief
+  /// USB Service Routine this should be called regularly since this tests if Host is ready to receive new packets
+  /// and initializes transmission
   void usb_vcp_service ();
 
 
